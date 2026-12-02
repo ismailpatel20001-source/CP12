@@ -215,6 +215,7 @@ nav button.on::before{content:"";position:absolute;top:0;left:30%;right:30%;heig
 <main id="jobsView">
   <div id="due" class="due-banner" hidden></div>
   <input id="search" class="search" type="search" placeholder="Search serial, name, address or postcode">
+  <select id="pcFilter" class="search" aria-label="Filter by postcode area"></select>
   <div id="jobList"></div>
 </main>
 
@@ -571,10 +572,16 @@ function viewJobs() {
   }).join('');
   return h + `<button class="primary fab" onclick="jobForm()">+ Add job</button>`;
 }
+let custPcFilter = "";
 function viewCustomers() {
-  let h = '';
+  const pcOf = c => { const m = String(c.address || "").match(/([A-Z]{1,2}\d[A-Z\d]?)\s*\d[A-Z]{2}\s*$/i); return m ? m[1].toUpperCase() : ""; };
+  const codes = [...new Set(db.customers.map(pcOf).filter(Boolean))].sort();
+  if (custPcFilter && !codes.includes(custPcFilter)) custPcFilter = "";
+  let h = codes.length ? `<select class="search" aria-label="Filter by postcode area" onchange="custPcFilter=this.value;render()"><option value="">All postcode areas</option>${codes.map(c => `<option value="${esc(c)}" ${c === custPcFilter ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : '';
+  const list = db.customers.filter(c => !custPcFilter || pcOf(c) === custPcFilter);
   if (!db.customers.length) h += '<div class="empty">No customers yet.</div>';
-  h += db.customers.slice().sort((a, b) => a.name.localeCompare(b.name)).map(c => {
+  else if (!list.length) h += '<div class="empty">No customers in this postcode area.</div>';
+  h += list.slice().sort((a, b) => a.name.localeCompare(b.name)).map(c => {
     let chip = '<span class="chip grey">No certificate</span>';
     if (c.certDate) { const exp = certExpiry(c); chip = certChip(days(today(), exp)); }
     return `<div class="card" onclick="customerForm('${c.id}')" style="cursor:pointer">
@@ -835,12 +842,20 @@ function saveRenew(id) {
 }
 
 /* ---------- forms ---------- */
+// Splits "14 Elm Road, Leeds LS6 1AA" into street and postcode
+function splitPostcode(a) {
+  a = String(a || "").trim();
+  const m = a.match(/[,\s]*([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\s*$/i);
+  return m ? { addr: a.slice(0, m.index).replace(/[,\s]+$/, ""), pc: m[1].toUpperCase().replace(/\s*(\d[A-Z]{2})$/, " $1") } : { addr: a, pc: "" };
+}
 function customerForm(id) {
   const c = id ? cust(id) : { name: '', phone: '', address: '', certDate: '' };
+  const parts = splitPostcode(c.address);
   modal(`<h3>${id ? 'Edit' : 'New'} customer</h3>
     <label>Name</label><input id="cn" value="${esc(c.name)}" autocomplete="off">
     <label>Mobile number</label><input id="cp" type="tel" inputmode="tel" value="${esc(c.phone)}" placeholder="07123 456789">
-    <label>Property address (optional)</label><input id="ca" value="${esc(c.address || '')}">
+    <label>Property address (optional)</label><input id="ca" value="${esc(parts.addr)}">
+    <label>Postcode</label><input id="cpc" value="${esc(c.postcode || parts.pc)}" placeholder="LS6 1AA" autocapitalize="characters" autocomplete="postal-code">
     <label>Last gas certificate issued (optional)</label><input id="cd" type="date" value="${esc(c.certDate || '')}">
     <div class="hint">Leave blank if they don’t need annual gas certificate reminders. The reminder is worked out as 12 months from this date.</div>
     <div class="actions"><button class="primary" onclick="saveCustomer('${id || ''}')">Save</button><button onclick="closeModal()">Cancel</button>
@@ -848,7 +863,9 @@ function customerForm(id) {
 }
 function saveCustomer(id) {
   const name = $('#cn').value.trim(); if (!name) return toast('Enter a name');
-  const data = { name, phone: $('#cp').value.trim(), address: $('#ca').value.trim(), certDate: $('#cd').value || '' };
+  const pc = $('#cpc').value.trim().toUpperCase().replace(/\s+/g, '').replace(/(\d[A-Z]{2})$/, ' $1');
+  const street = $('#ca').value.trim();
+  const data = { name, phone: $('#cp').value.trim(), postcode: pc, address: [street, pc].filter(Boolean).join(', '), certDate: $('#cd').value || '' };
   if (id) { const c = cust(id); if (c.certDate !== data.certDate) { c.certReminded = null; c.certDue = ''; } Object.assign(c, data); }
   else db.customers.push({ id: uid(), certReminded: null, ...data });
   save(); closeModal(); render();
@@ -1213,8 +1230,25 @@ function jobCard(j) {
     </div>
   </div>`;
 }
+// Postcode areas: "LS6 1AA" -> "LS6" (the part before the last 3 characters)
+function outward(pc) {
+  const s = String(pc || "").trim().toUpperCase().replace(/\s+/g, "");
+  return s.length > 3 ? s.slice(0, -3) : s;
+}
+function fillPcSelect(sel, codes, current, allLabel) {
+  sel.innerHTML = `<option value="">${allLabel}</option>` +
+    codes.map(c => `<option value="${esc(c)}" ${c === current ? "selected" : ""}>${esc(c)}</option>`).join("");
+  sel.hidden = codes.length === 0;
+  if (current && !codes.includes(current)) sel.value = "";
+}
+let pcFilter = "";
+$("#pcFilter").addEventListener("change", e => { pcFilter = e.target.value; renderJobs(); });
 function renderJobs() {
   const q = ($("#search").value || "").trim().toLowerCase();
+  const pcOf = j => outward(j.data.site_pc || j.data.cust_pc);
+  const codes = [...new Set(cpdb.jobs.map(pcOf).filter(Boolean))].sort();
+  fillPcSelect($("#pcFilter"), codes, pcFilter, "All postcode areas");
+  if (pcFilter && !codes.includes(pcFilter)) pcFilter = "";
   const list = [...cpdb.jobs].sort((a, b) => b.updated - a.updated);
   const due = list.map(j => ({ j, days: daysLeft(j) })).filter(x => x.days !== null && x.days <= 30).sort((a, b) => a.days - b.days);
   const banner = $("#due");
@@ -1224,7 +1258,8 @@ function renderJobs() {
     banner.innerHTML = `<strong>${overdue} overdue, ${due.length - overdue} due within 30 days</strong>` +
       due.slice(0, 6).map(x => `<div class="drow">${esc(x.j.data.serial || "No serial")} · ${esc(x.j.data.site_name || "")} · ${x.days < 0 ? "overdue " + (-x.days) + " days" : "due in " + x.days + " days"}</div>`).join("");
   } else banner.hidden = true;
-  const items = list.filter(j => !q || [j.data.serial, j.data.site_name, j.data.site_addr, j.data.site_pc, j.data.cust_name].some(v => String(v || "").toLowerCase().includes(q)));
+  const items = list.filter(j => (!pcFilter || pcOf(j) === pcFilter) &&
+    (!q || [j.data.serial, j.data.site_name, j.data.site_addr, j.data.site_pc, j.data.cust_name].some(v => String(v || "").toLowerCase().includes(q))));
   $("#jobList").innerHTML = items.length ? items.map(jobCard).join("")
     : `<p class="empty">${cpdb.jobs.length ? "No records match your search." : "No CP12 records yet. Tap New CP12 to start your first one."}</p>`;
 }
