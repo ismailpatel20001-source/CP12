@@ -858,8 +858,27 @@ function customerForm(id) {
     <label>Postcode</label><input id="cpc" value="${esc(c.postcode || parts.pc)}" placeholder="LS6 1AA" autocapitalize="characters" autocomplete="postal-code">
     <label>Last gas certificate issued (optional)</label><input id="cd" type="date" value="${esc(c.certDate || '')}">
     <div class="hint">Leave blank if they don’t need annual gas certificate reminders. The reminder is worked out as 12 months from this date.</div>
+    ${id ? invoiceListHTML(id) : ''}
     <div class="actions"><button class="primary" onclick="saveCustomer('${id || ''}')">Save</button><button onclick="closeModal()">Cancel</button>
     ${id ? `<button onclick="closeModal();newCpFor('${id}')">New CP12</button><button class="danger" onclick="delCustomer('${id}')">Delete</button>` : ''}</div>`);
+}
+// Lists this customer's jobs with an invoice download for each
+function invoiceListHTML(customerId) {
+  const jobs = db.jobs.filter(j => j.customerId === customerId).sort((a, b) => b.completed.localeCompare(a.completed));
+  if (!jobs.length) return '<div class="hint" style="margin-top:12px">No jobs yet for this customer.</div>';
+  return `<div style="margin-top:14px"><div class="title" style="margin-bottom:6px">Invoices</div>` +
+    jobs.map(j => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line);align-items:center">
+      <div><div>${esc(j.desc)}</div><div class="sub">${money(j.amount)} · ${fmtDate(j.completed)}${j.paid ? ' · Paid' : ''}</div></div>
+      <button class="small" onclick="downloadInvoice('${j.id}')">Download</button></div>`).join('') + '</div>';
+}
+async function downloadInvoice(jobId) {
+  if (!syncOn()) return toast('Connect your reminder server first (Settings → Hands-free)');
+  toast('Preparing invoice…');
+  const link = await invoiceLink(jobId);
+  if (!link) return toast('Couldn’t create the invoice. Check you are synced and have updated worker.js');
+  const a = document.createElement('a');
+  a.href = link; a.target = '_blank'; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
 }
 function saveCustomer(id) {
   const name = $('#cn').value.trim(); if (!name) return toast('Enter a name');
